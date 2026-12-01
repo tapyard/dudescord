@@ -8,7 +8,9 @@ Voice, video, screen sharing and chat for a group of friends — on your own ser
   accounts anywhere else, no phone numbers, nothing leaves your server.
 - **Works in a browser** on a computer or a phone. The desktop app (Windows, macOS) is the same
   client in its own window, plus global hotkeys (push-to-talk, mute, deafen) and a game
-  overlay with your friends' cameras.
+  overlay with your friends' cameras. On Linux, use a browser (Chrome, Chromium, Firefox):
+  there is no Linux app yet, because the web engine an app gets there (WebKitGTK) cannot make
+  calls.
 - **Tiny.** The server is [Galene](https://galene.org); it uses a few dozen megabytes of memory
   and fits beside other things on the cheapest VPS.
 - Russian and English interface.
@@ -210,7 +212,8 @@ Nothing else on the machine is touched. The server runs as its own unprivileged 
 - Tested on Ubuntu 26.04 (x86-64). Other systemd distributions should work; tell us if one does
   not.
 - The apps: macOS on Apple Silicon (notarized) and Windows x64 (not signed — Windows shows
-  "Windows protected your PC": "More info" → "Run anyway").
+  "Windows protected your PC": "More info" → "Run anyway"). No Linux app yet: WebKitGTK, the
+  web engine a Linux app gets, has no WebRTC in any distribution; a browser works.
 
 ## Licence
 
