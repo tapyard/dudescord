@@ -146,6 +146,12 @@ An update or `apply` restarts the server: everyone drops for a few seconds and r
 themselves. The commands that answer a question — everything above except `apply`, `update`
 and `uninstall` — take `--json` for scripts and agents.
 
+The desktop apps follow the server: after an update, an app of version 2.5.0 or later
+downloads the new version from your server by itself and installs it the next time it is
+started (or at once, on the "Restart" button it shows). It installs only what carries the
+project's signature, so a server cannot hand out an app of its own. Older apps are updated by
+installing the new one from the login page once.
+
 **The owner** sees a "Server" section in the app's settings (the gear): new invite links, the
 list of accounts, a new password for someone who forgot theirs, removing an account. There
 can be several owners.
