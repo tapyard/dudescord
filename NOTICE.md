@@ -15,6 +15,11 @@ It contains and builds on:
 - **MediaPipe Tasks Vision** and its models (`static/third-party/tasks-vision/`)
   — background blur and face position, run in the browser. Apache License 2.0.
   https://github.com/google-ai-edge/mediapipe
+- **RNNoise** (`static/dudescord/third-party/rnnoise/`) — noise suppression of
+  the microphone, run in the browser: BSD 3-Clause licence, as built to
+  WebAssembly by rnnoise-wasm (Apache License 2.0) and web-noise-suppressor (MIT
+  licence); the three texts are in the `LICENSE` beside the files.
+  https://github.com/xiph/rnnoise
 - **Font Awesome Free**, **Toastify** and **contextual.js**
   (`static/third-party/`), shipped with Galene; their licences are beside the
   files.
