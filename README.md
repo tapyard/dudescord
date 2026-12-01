@@ -114,8 +114,8 @@ Options are remembered: later runs and updates need none of them.
 
 ### Settings
 
-The settings are one file, `/opt/dudescord/dudescord.conf` — the address, the three ports and
-an optional e-mail, each with a comment. To change one, edit the file and run
+The settings are one file, `/opt/dudescord/dudescord.conf` — the address, the three ports, an
+optional e-mail and the update channel, each with a comment. To change one, edit the file and run
 `sudo dudescord apply`: it checks the new values, then restarts the server. To see the
 ground before installing, add `--check` to the install command: it runs every check and
 changes nothing.
@@ -138,6 +138,7 @@ dudescord remove <name> --restart # …and drops everyone connected right now
 dudescord status                  # address, version, certificate, who is connected
 dudescord config                  # the settings file and what is in it
 dudescord apply                   # applies the settings file after an edit
+dudescord update-check            # is there a newer release in the update channel
 dudescord update                  # the newest release; accounts and settings stay
 dudescord uninstall               # removes everything (asks first)
 ```
@@ -146,6 +147,14 @@ An update or `apply` restarts the server: everyone drops for a few seconds and r
 themselves. The commands that answer a question — everything above except `apply`, `update`
 and `uninstall` — take `--json` for scripts and agents.
 
+**Updates** are offered by the server itself: four times a day it looks for a newer release,
+and the owner sees it in the app's settings ("Server") with a button that installs it — the
+server restarts, everyone reconnects by themselves. The channel is a setting of
+`dudescord.conf`: `UPDATE_CHANNEL=stable` (releases, the default), `beta` (pre-releases too)
+or `off`; `UPDATE_REPO` names the GitHub project, `tapyard/dudescord` or a fork of it. The
+releases of this project are signed, and an installed server refuses an update whose
+signature does not hold.
+
 The desktop apps follow the server: after an update, an app of version 2.5.0 or later
 downloads the new version from your server by itself and installs it the next time it is
 started (or at once, on the "Restart" button it shows). It installs only what carries the
@@ -153,8 +162,8 @@ project's signature, so a server cannot hand out an app of its own. Older apps a
 installing the new one from the login page once.
 
 **The owner** sees a "Server" section in the app's settings (the gear): new invite links, the
-list of accounts, a new password for someone who forgot theirs, removing an account. There
-can be several owners.
+list of accounts, a new password for someone who forgot theirs, removing an account, and the
+server's updates. There can be several owners.
 
 **The address changed** (a new IP, or you got a domain): set `ADDRESS` in the settings file
 and `dudescord apply` (or `dudescord update --address <new>`).
@@ -170,7 +179,8 @@ over the new one, `chown dudescord:dudescord` it and `systemctl restart dudescor
 
 It is one shell script — [read it](install.sh) before you run it. It:
 
-- downloads the release bundle from this page and checks its checksum;
+- downloads the release bundle from this page and checks its checksum — and, when it updates
+  an installed server, the release's signature;
 - creates the system user `dudescord` and the directory `/opt/dudescord`;
 - gets a certificate from Let's Encrypt and renews it by a timer (a certificate for an IP
   address lives six days and is renewed every three);

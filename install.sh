@@ -15,7 +15,7 @@
 # and changes nothing.  A guide for coding agents is AGENTS.md beside this
 # script (https://github.com/tapyard/dudescord).
 #
-# It touches only /opt/dudescord, three units named dudescord*, the command
+# It touches only /opt/dudescord, seven units named dudescord*, the command
 # /usr/local/bin/dudescord, the system user "dudescord" and — when ufw or
 # firewalld is active — the firewall rules for its own ports.
 #
@@ -25,7 +25,14 @@
 
 set -euo pipefail
 
-RELEASES_URL="${DUDESCORD_RELEASES_URL:-https://github.com/tapyard/dudescord/releases}"
+# Where releases come from (ADR 0039): UPDATE_REPO of the settings file, the
+# official project by default.  DUDESCORD_RELEASES_URL is for tests.
+OFFICIAL_REPO=tapyard/dudescord
+RELEASES_OVERRIDE="${DUDESCORD_RELEASES_URL:-}"
+RELEASES_URL="${RELEASES_OVERRIDE:-https://github.com/$OFFICIAL_REPO/releases}"
+# The first release whose SHA256SUMS is signed: an older one can only be
+# named (--version), and is then checked by its checksums alone.
+FIRST_SIGNED_VERSION=2.6.0
 DIR=/opt/dudescord
 # The settings file (ADR 0026).  Release 2.2.0 called it install.conf: that
 # one is read when there is no other, and replaced.
@@ -41,9 +48,15 @@ PORT=""
 ACME_PORT=""
 TURN_PORT=""
 EMAIL=""
+UPDATE_CHANNEL=""
+UPDATE_REPO=""
+UPDATE_KEY=""
 ACME_DIRECTORY=""
 CONFIG=""
 VERSION_TAG=""
+# 1 when the release was chosen here (the channel's newest), not named with
+# --version: such a release never passes without its signature
+VERSION_CHOSEN=0
 BUNDLE=""
 UNPACKED=""
 MODE=install
@@ -135,11 +148,24 @@ valid_port() {
 # No "%": the address goes into ExecStart, where systemd expands specifiers.
 valid_email() { [[ "$1" =~ ^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+$ ]]; }
 
-valid_tag() { [[ "$1" =~ ^v[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.]+)?$ ]]; }
+valid_tag() { [[ "$1" =~ ^v[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.-]+)?$ ]]; }
 
 valid_directory() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._/-]*)?$ ]]; }
 
 valid_release() { [[ "$1" =~ ^[0-9]{14}-[0-9a-f]{7,40}(-dirty)?$ ]]; }
+
+valid_channel() { [[ "$1" =~ ^(stable|beta|off)$ ]]; }
+
+# A GitHub project: owner/name.
+valid_repo() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$ ]] &&
+    [ "${1#*/}" != . ] && [ "${1#*/}" != .. ]
+}
+
+# The text of a minisign public key file, as `tauri signer` writes it: base64.
+valid_update_key() { [ "${#1}" -le 400 ] && [[ "$1" =~ ^[A-Za-z0-9+/]{40,}={0,2}$ ]]; }
+
+official_repo() { [ "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" = "$OFFICIAL_REPO" ]; }
 
 # --- command line ---
 
@@ -216,7 +242,7 @@ parse_args() {
 # then the server's own file.  An unknown key or a bad value stops the run
 # with the line named: the file is edited by people and agents, and a typo
 # that is silently ignored would look like a setting that does not work.
-SETTING_NAMES="ADDRESS, PORT, TURN_PORT, ACME_PORT, EMAIL"
+SETTING_NAMES="ADDRESS, PORT, TURN_PORT, ACME_PORT, EMAIL, UPDATE_CHANNEL, UPDATE_REPO, UPDATE_KEY"
 
 read_settings() {
   local file="$1" line key value number=0 seen=" "
@@ -268,6 +294,21 @@ read_settings() {
         EMAIL_CHOSEN=1
       fi
       ;;
+    UPDATE_CHANNEL)
+      [ -z "$value" ] || valid_channel "$value" ||
+        die "$file, line $number: UPDATE_CHANNEL must be stable, beta or off. Nothing was changed."
+      [ -n "$UPDATE_CHANNEL" ] || UPDATE_CHANNEL="$value"
+      ;;
+    UPDATE_REPO)
+      [ -z "$value" ] || valid_repo "$value" ||
+        die "$file, line $number: UPDATE_REPO must be a GitHub project, owner/name (like $OFFICIAL_REPO). Nothing was changed."
+      [ -n "$UPDATE_REPO" ] || UPDATE_REPO="$value"
+      ;;
+    UPDATE_KEY)
+      [ -z "$value" ] || valid_update_key "$value" ||
+        die "$file, line $number: UPDATE_KEY must be the text of a public key file of tauri signer (base64). Nothing was changed."
+      [ -n "$UPDATE_KEY" ] || UPDATE_KEY="$value"
+      ;;
     *)
       die "$file, line $number: unknown setting $key. The settings are: $SETTING_NAMES. Nothing was changed."
       ;;
@@ -294,6 +335,11 @@ load_settings() {
     read_settings "$CONF"
   elif [ -f "$OLD_CONF" ]; then
     read_settings "$OLD_CONF"
+  fi
+  UPDATE_CHANNEL="${UPDATE_CHANNEL:-stable}"
+  UPDATE_REPO="${UPDATE_REPO:-$OFFICIAL_REPO}"
+  if [ -n "$UPDATE_KEY" ] && official_repo "$UPDATE_REPO"; then
+    die "UPDATE_KEY is for a fork: the key of $OFFICIAL_REPO is built in. Empty that line of the settings file. Nothing was changed."
   fi
 }
 
@@ -328,6 +374,22 @@ ACME_PORT=$ACME_PORT
 
 # E-mail for Let's Encrypt's notices about the certificate (may stay empty).
 EMAIL=$EMAIL
+
+# Updates.  The server looks for a newer release four times a day; its owners
+# see it in the app's settings ("Server") and can install it there; here
+# the command dudescord update-check says it.  These three need no apply.
+#   stable: releases; beta: pre-releases too; off: no looking.
+UPDATE_CHANNEL=$UPDATE_CHANNEL
+
+# Where the releases come from: a GitHub project, owner/name.  Another one
+# than $OFFICIAL_REPO is a fork: its code runs this server after the
+# next update.
+UPDATE_REPO=$UPDATE_REPO
+
+# A fork's public key (the text of its tauri signer .pub file): its releases
+# must then be signed with it.  Empty for $OFFICIAL_REPO, whose key is
+# built in; a fork without one is checked by its checksums only.
+UPDATE_KEY=$UPDATE_KEY
 CONF
 }
 
@@ -479,9 +541,16 @@ remove_download_dir() {
 # --- phase 1: fetch the bundle and hand over to its own installer ---
 
 fetch_and_hand_over() {
-  local arch name base tmp progress=-sS
+  local arch name base tmp progress=-sS signed=""
   arch="$(machine_arch)"
   name="dudescord-server-linux-$arch.tar.gz"
+  if [ -z "$BUNDLE" ]; then
+    # the settings file is checked before anything is downloaded, and names
+    # where the release comes from (ADR 0039)
+    load_settings
+    [ -n "$RELEASES_OVERRIDE" ] || RELEASES_URL="https://github.com/$UPDATE_REPO/releases"
+    choose_release
+  fi
   tmp="$(mktemp -d /tmp/dudescord-install.XXXXXXXX)"
   # Until the hand-over a failure removes the download; after it (exec runs
   # no trap) the bundle's installer owns the directory, known by this marker.
@@ -499,11 +568,14 @@ fetch_and_hand_over() {
     else
       base="$RELEASES_URL/latest/download"
     fi
-    step "Downloading the Dudescord server ($arch)"
-    curl -fL --retry 3 --connect-timeout 20 "$progress" -o "$tmp/$name" "$base/$name" ||
+    step "Downloading the Dudescord server ($arch) from $UPDATE_REPO"
+    # Nothing is checked before it is downloaded, so what is downloaded is
+    # bounded: a bundle is about 50 MB, the other files are lines.
+    fetch_limited "$base/$name" "$tmp/$name" 314572800 1800 "$progress" ||
       die "could not download $base/$name. Nothing was changed."
-    curl -fsSL --retry 3 --connect-timeout 20 -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" ||
+    fetch_limited "$base/SHA256SUMS" "$tmp/SHA256SUMS" 65536 120 ||
       die "could not download $base/SHA256SUMS. Nothing was changed."
+    signed="$(check_signature "$tmp" "$base")"
     (cd "$tmp" && grep -F "  $name" SHA256SUMS | sha256sum -c --status -) ||
       die "the downloaded bundle does not match its checksum; try again. Nothing was changed."
   fi
@@ -511,7 +583,100 @@ fetch_and_hand_over() {
   tar -xzf "$tmp/$name" -C "$tmp/bundle" --no-same-owner
   rm -f "$tmp/$name"
   [ -f "$tmp/bundle/install.sh" ] || die "the bundle has no install.sh: it is not a Dudescord server bundle"
+  # the signature names a version: the bundle must be that one, not an older
+  # release's bundle under a newer release's name
+  if [ -n "$signed" ] && [ "$(head -n 1 "$tmp/bundle/VERSION" 2>/dev/null)" != "$signed" ]; then
+    die "the bundle is not the release $signed that its signature names. Nothing was changed."
+  fi
   exec bash "$tmp/bundle/install.sh" "$@" --unpacked "$tmp/bundle" </dev/null
+}
+
+# fetch_limited URL FILE BYTES SECONDS [PROGRESS]: downloads at most BYTES
+# into FILE; more fails.  The byte count is kept here, not by curl, whose own
+# limit lets an answer of unknown size through before curl 8.4.
+fetch_limited() {
+  local url="$1" file="$2" limit="$3" seconds="$4" progress="${5:--sS}" status=0
+  curl -fL --connect-timeout 20 --max-time "$seconds" --max-filesize "$limit" "$progress" "$url" |
+    head -c "$((limit + 1))" >"$file" || status=$?
+  if [ "$(wc -c <"$file")" -gt "$limit" ]; then
+    warn "$url is larger than $limit bytes: refused"
+    return 1
+  fi
+  return "$status"
+}
+
+# The installed helper, when there is one: it knows the channel and checks
+# signatures (2.6.0 on).  A first install has none.
+installed_helper() {
+  local ctl="$DIR/current/dudescordctl"
+  [ -x "$ctl" ] && say "$ctl"
+}
+
+# Without --version: the newest release of the channel (ADR 0039), as the
+# installed helper finds it; GitHub's "latest" is the stable one only.  When
+# there is no helper that can tell, or the channel is off, or the question
+# fails, "latest" it is.
+choose_release() {
+  local ctl tag status=0
+  [ -z "$VERSION_TAG" ] || return 0
+  [ "$UPDATE_CHANNEL" != off ] || return 0
+  ctl="$(installed_helper)" || return 0
+  tag="$("$ctl" update-check --tag --channel "$UPDATE_CHANNEL" --repo "$UPDATE_REPO" ${UPDATE_KEY:+--key "$UPDATE_KEY"} 2>/dev/null)" || status=$?
+  if [ "$status" -eq 0 ] && valid_tag "$tag"; then
+    VERSION_TAG="$tag"
+    VERSION_CHOSEN=1
+    say "The newest release of the $UPDATE_CHANNEL channel is $tag."
+  elif [ "$status" -eq 1 ]; then
+    warn "the $UPDATE_CHANNEL channel of $UPDATE_REPO could not be asked (dudescord update-check says why); taking its latest release"
+  fi
+}
+
+# older_than A B: version A comes before version B (numbers only).
+older_than() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]
+}
+
+# Checks SHA256SUMS against its signature (ADR 0039) and prints the version
+# it was signed for; prints nothing when the release needs none.  The
+# official project's releases are signed from 2.6.0 on, a fork's when the
+# settings name its key.  What checks is the installed release's helper:
+# nothing that came with this download.
+check_signature() {
+  local tmp="$1" base="$2" ctl key=() named="" signed status=0
+  if official_repo "$UPDATE_REPO"; then
+    :
+  elif [ -n "$UPDATE_KEY" ]; then
+    key=(--key "$UPDATE_KEY")
+  else
+    warn "$UPDATE_REPO is not signed (no UPDATE_KEY): the download is checked by its checksums only"
+    return 0
+  fi
+  [ -z "$VERSION_TAG" ] || named="${VERSION_TAG#v}"
+  if ! fetch_limited "$base/SHA256SUMS.sig" "$tmp/SHA256SUMS.sig" 4096 120; then
+    # only a release the person named: one the channel offered must be signed,
+    # or a compromised project could offer an old unsigned one
+    # …and only of the official project, whose releases before 2.6.0 were made
+    # before signing: a fork that names its key signs every release
+    if [ -n "$named" ] && [ "$VERSION_CHOSEN" -eq 0 ] && official_repo "$UPDATE_REPO" &&
+      older_than "${named%%-*}" "$FIRST_SIGNED_VERSION"; then
+      warn "release $named is older than signing ($FIRST_SIGNED_VERSION): it is checked by its checksums only"
+      return 0
+    fi
+    die "the release has no signature (SHA256SUMS.sig) and $UPDATE_REPO's releases must have one: refusing it. Nothing was changed."
+  fi
+  if ! ctl="$(installed_helper)"; then
+    warn "nothing installed here checks signatures yet (a first install): the download is checked by its checksums"
+    return 0
+  fi
+  signed="$("$ctl" verify-release --sums "$tmp/SHA256SUMS" --sig "$tmp/SHA256SUMS.sig" ${named:+--version "$named"} ${key[@]+"${key[@]}"} 2>"$tmp/verify.err")" || status=$?
+  if [ "$status" -eq 2 ] && grep -q 'unknown command' "$tmp/verify.err"; then
+    # a helper older than 2.6.0
+    warn "the installed release does not check signatures yet: the download is checked by its checksums"
+    return 0
+  fi
+  [ "$status" -eq 0 ] ||
+    die "the release's signature does not hold ($(head -n 1 "$tmp/verify.err")): refusing it. Nothing was changed."
+  say "$signed"
 }
 
 # --- units ---
@@ -586,6 +751,73 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target
+UNIT
+}
+
+# ADR 0039: the look for a newer release, as the service user; what it finds
+# goes to data/update/available.json, which the owners' panel shows.
+render_update_check_unit() {
+  cat <<UNIT
+[Unit]
+Description=Look for a newer Dudescord release
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=dudescord
+Group=dudescord
+ExecStart=$DIR/current/dudescordctl update-check --save
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=$DIR/data
+UNIT
+}
+
+render_update_check_timer() {
+  cat <<'UNIT'
+[Unit]
+Description=Look for a newer Dudescord release four times a day
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=30min
+
+[Install]
+WantedBy=timers.target
+UNIT
+}
+
+# The owners' panel writes its request into data/update/ (Galene does it, as
+# the service user); root sees it here and does it: dudescordctl
+# update-request takes the request out, and installs only a newer release of
+# the channel the settings file names.
+render_update_path() {
+  cat <<UNIT
+[Unit]
+Description=Wait for an update asked for in the app's settings
+
+[Path]
+PathExists=$DIR/data/update/request
+Unit=dudescord-update.service
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+}
+
+render_update_unit() {
+  cat <<UNIT
+[Unit]
+Description=Dudescord update asked for in the app's settings
+
+[Service]
+Type=oneshot
+ExecStart=$DIR/current/dudescordctl update-request
+TimeoutStartSec=20min
 UNIT
 }
 
@@ -870,6 +1102,7 @@ check_only() {
   say "  TURN_PORT    $TURN_PORT"
   say "  ACME_PORT    $ACME_PORT"
   say "  EMAIL        $EMAIL"
+  say "  updates      $UPDATE_CHANNEL channel of $UPDATE_REPO"
   say "  settings     $CONF"
   say ""
   say "These ports must be reachable from the internet (the provider's firewall or"
@@ -921,6 +1154,10 @@ install_release() {
   render_unit | install_file "$UNIT_DIR/dudescord.service" 0644
   render_cert_unit | install_file "$UNIT_DIR/dudescord-cert.service" 0644
   render_cert_timer | install_file "$UNIT_DIR/dudescord-cert.timer" 0644
+  render_update_check_unit | install_file "$UNIT_DIR/dudescord-update-check.service" 0644
+  render_update_check_timer | install_file "$UNIT_DIR/dudescord-update-check.timer" 0644
+  render_update_path | install_file "$UNIT_DIR/dudescord-update.path" 0644
+  render_update_unit | install_file "$UNIT_DIR/dudescord-update.service" 0644
   render_wrapper | install_file "$WRAPPER" 0755
 
   ln -sfn "$dest" "$DIR/current"
@@ -943,6 +1180,11 @@ install_release() {
     die "the server does not answer; its last log lines are above. Earlier releases, if any, are in $DIR/releases."
   fi
   prune_releases
+
+  # ADR 0039: the look for newer releases, and the owners' requests.  The
+  # first look is now, so that the panel has something to say at once.
+  systemctl enable --quiet --now dudescord-update-check.timer dudescord-update.path
+  systemctl start --no-block dudescord-update-check.service || warn "the first look for a newer release did not start: dudescord update-check"
 
   # An empty server ends every run with a link to send; a server that has
   # accounts is only reported on.
@@ -968,6 +1210,7 @@ install_release() {
   say "  dudescord owner <name>      make an account the owner: it gets invites and"
   say "                              accounts in the app's settings (\"Server\")"
   say "  dudescord status            is everything all right"
+  say "  dudescord update-check      is there a newer release (UPDATE_CHANNEL)"
   say "  dudescord update            install the newest release"
   say ""
   say "Settings: $CONF — edit, then: dudescord apply"
@@ -999,10 +1242,14 @@ uninstall() {
   if [ "$KEEP_DATA" -eq 1 ] && ! remember_applied_ports; then
     die "could not write the ports this server runs on into its settings file, which --keep-data keeps for the next install. See that the file in $DIR can be read and $DIR written, and run this again. Nothing was changed."
   fi
-  systemctl disable --quiet --now dudescord-cert.timer dudescord.service 2>/dev/null || true
-  systemctl stop dudescord-cert.service 2>/dev/null || true
-  rm -f "$UNIT_DIR/dudescord.service" "$UNIT_DIR/dudescord-cert.service" "$UNIT_DIR/dudescord-cert.timer" "$WRAPPER"
+  systemctl disable --quiet --now dudescord-cert.timer dudescord-update-check.timer dudescord-update.path dudescord.service 2>/dev/null || true
+  systemctl stop dudescord-cert.service dudescord-update-check.service dudescord-update.service 2>/dev/null || true
+  rm -f "$UNIT_DIR/dudescord.service" "$UNIT_DIR/dudescord-cert.service" "$UNIT_DIR/dudescord-cert.timer" \
+    "$UNIT_DIR/dudescord-update-check.service" "$UNIT_DIR/dudescord-update-check.timer" \
+    "$UNIT_DIR/dudescord-update.path" "$UNIT_DIR/dudescord-update.service" "$WRAPPER"
   systemctl daemon-reload
+  # a refused request leaves its unit marked failed; nothing of it outlives the units
+  systemctl reset-failed 'dudescord*' 2>/dev/null || true
   if [ "$KEEP_DATA" -eq 1 ]; then
     rm -rf "$DIR/releases" "$DIR/current"
     say "Dudescord is removed. Accounts, settings and the certificate stay in $DIR;"

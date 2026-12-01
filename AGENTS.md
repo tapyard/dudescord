@@ -80,6 +80,7 @@ Nothing was changed.
   TURN_PORT    21877
   ACME_PORT    80
   EMAIL
+  updates      stable channel of tapyard/dudescord
   settings     /opt/dudescord/dudescord.conf
 
 These ports must be reachable from the internet (the provider's firewall or
@@ -202,7 +203,9 @@ Tell the person:
 - the ports that must be open in the provider's firewall, if it has one: TCP 80, TCP `PORT`,
   TCP and UDP `TURN_PORT`, UDP 40000–49999. If people join but do not hear each other, it is
   these;
-- that the desktop apps (Windows, macOS) are linked at the bottom of the server's login page.
+- that the desktop apps (Windows, macOS) are linked at the bottom of the server's login page;
+- that the server looks for new releases by itself and offers them in the same "Server"
+  section, where one button installs them (see "Updates").
 
 ## The settings file
 
@@ -216,6 +219,9 @@ writes it with a comment above every key.
 | `TURN_PORT` | another of the machine's own, chosen at the first install | the built-in relay, TCP and UDP. Not `80`, not inside 40000–49999 |
 | `ACME_PORT` | `80` | where the certificate proof listens. Another number only behind a web server that forwards `/.well-known/acme-challenge/` to `127.0.0.1:<this>` |
 | `EMAIL` | empty | e-mail for Let's Encrypt's notices (optional) |
+| `UPDATE_CHANNEL` | `stable` | which releases are offered: `stable` (releases), `beta` (pre-releases too) or `off` (no looking). Read at every look; no `apply` needed |
+| `UPDATE_REPO` | `tapyard/dudescord` | the GitHub project the releases come from, `owner/name`. Another one is a fork: its code runs the server after the next update |
+| `UPDATE_KEY` | empty | a fork's public key (the text of its `tauri signer` `.pub` file); its releases must then be signed with it. Must stay empty for `tapyard/dudescord`, whose key is built in |
 
 To change a setting:
 
@@ -230,10 +236,41 @@ names the line) or a port is taken. It restarts the server: everyone drops for a
 and reconnects by themselves. After a change of `ADDRESS` or `PORT` old invite links point at
 the old address: make a new one. Accounts stay.
 
+The three `UPDATE_*` keys are the exception: they are read where they are used, so an edit
+needs no `apply` (see "Updates").
+
 A port is chosen once, for a machine that has no server yet. On an installed server a `PORT`
 or `TURN_PORT` line that is missing or empty means "the port it runs on now", never a new
 one. `turnPort` in the status is `0`, with a problem that says so, only when neither this file
 nor the server's unit names the relay's port.
+
+## Updates
+
+The server looks for a newer release of its channel four times a day, as the service user,
+and keeps what it found in `/opt/dudescord/data/update/`. Owners see it in the app's settings
+("Server"): the version, the channel (they can switch stable/beta there), the newest release
+with a link to its page, and a button that installs it. On a terminal:
+
+```sh
+dudescord update-check --json
+```
+
+```json
+{"checked":"2026-12-01T12:00:00Z","current":"2.6.0","channel":"stable","repo":"tapyard/dudescord","signed":true,"latest":{"version":"2.6.1","tag":"v2.6.1","url":"https://github.com/tapyard/dudescord/releases/tag/v2.6.1","prerelease":false,"published":"2026-12-01T10:00:00Z"},"newer":true,"error":null}
+```
+
+`newer` says whether `latest` is newer than `current`; `latest` is `null` when the channel has
+no release for this machine (and with `UPDATE_CHANNEL=off`); `error` is the reason when GitHub
+could not be asked (exit status `1`). `dudescord update` installs that release.
+
+**What is installed is checked.** Releases of `tapyard/dudescord` are signed: before an update
+hands over to the new release, the installed one checks that `SHA256SUMS` carries the
+project's signature for exactly that version, and refuses anything else (`the release's
+signature does not hold` or `has no signature`, nothing changed). A fork is checked the same
+way with `UPDATE_KEY`; without a key only by its checksums, and the panel says it is not
+signed. The first install, from the command in step 3, has nothing installed to check with: it
+trusts HTTPS from GitHub. An update from the panel installs only a release newer than the one
+that runs; the installer's words are in `journalctl -u dudescord-update`.
 
 ## Commands
 
@@ -243,6 +280,7 @@ the installer and print text.
 | Command | Does | `--json` answer |
 |---|---|---|
 | `dudescord status` | the report of step 4; exit status 1 when not healthy | see step 4 |
+| `dudescord update-check` | the newest release of the update channel, and whether it is newer than this one | `{"checked","current","channel","repo","signed","latest":{…},"newer","error"}` |
 | `dudescord config` | the settings file and its values | `{"file","settings":{…},"apply"}` |
 | `dudescord invite [--days N]` | a new invite link (7 days) | `{"link","token","expires"}` |
 | `dudescord invites` | the live invites | `{"invites":[{"link","token","expires"}]}` |
@@ -255,7 +293,7 @@ the installer and print text.
 | Command | Does |
 |---|---|
 | `dudescord apply` | applies the settings file (restarts the server) |
-| `dudescord update` | installs the newest release; accounts and settings stay (restarts the server) |
+| `dudescord update` | installs the newest release of the update channel; accounts and settings stay (restarts the server) |
 | `dudescord uninstall --yes` | removes everything, accounts included |
 | `dudescord uninstall --keep-data` | removes the programs, keeps accounts, settings and the certificate for a later install |
 
@@ -288,10 +326,10 @@ ln -sfn /opt/dudescord/releases/<previous> /opt/dudescord/current && systemctl r
 |---|---|---|
 | `/opt/dudescord/dudescord.conf` | the settings | yes, then `dudescord apply` |
 | `/opt/dudescord/groups/main.json` | the accounts (password hashes) | no — use the commands; copy it for a backup |
-| `/opt/dudescord/data/` | the certificate, invites, the server's config | no |
+| `/opt/dudescord/data/` | the certificate, invites, the server's config, what the look for updates found (`update/`) | no |
 | `/opt/dudescord/server.json` | the admin password | no; never print it |
 | `/opt/dudescord/releases/`, `current` | the installed releases | no |
-| `dudescord.service`, `dudescord-cert.service`, `dudescord-cert.timer` | the units | no — rewritten by every install, update and apply |
+| `dudescord.service`, `dudescord-cert.service`, `dudescord-cert.timer`, `dudescord-update-check.service`, `dudescord-update-check.timer`, `dudescord-update.path`, `dudescord-update.service` | the units | no — rewritten by every install, update and apply |
 
 A backup is `server.json`, `dudescord.conf`, `data/` and `groups/`. To move to another
 machine: install there, copy `groups/main.json` over the new one,
