@@ -22,7 +22,8 @@ You need a VPS (or any Linux machine) with:
 - Linux with systemd — Ubuntu, Debian and the like; x86-64 or arm64;
 - a public IPv4 address;
 - root access;
-- 1 CPU core and 512 MB of memory are enough.
+- 1 CPU core and 512 MB of memory are enough;
+- about 1 GB of free disk: the server keeps the media players the desktop app downloads.
 
 A domain name is **not** needed: the server gets a certificate for its bare IP address.
 
@@ -188,7 +189,10 @@ It is one shell script — [read it](install.sh) before you run it. It:
   address lives six days and is renewed every three);
 - installs three systemd units — `dudescord.service`, `dudescord-cert.service`,
   `dudescord-cert.timer` — and the command `/usr/local/bin/dudescord`;
-- opens its ports in `ufw` or `firewalld` if one of them is active.
+- opens its ports in `ufw` or `firewalld` if one of them is active;
+- downloads the media players the desktop app uses (mpv and ffmpeg, about 300 MB, from their
+  publishers, each checked by its SHA-256) into `/opt/dudescord/tools`, so that the apps get them
+  from this server.
 
 Nothing else on the machine is touched. The server runs as its own unprivileged user with a
 256 MB memory cap. The admin password is generated on the machine and stays in

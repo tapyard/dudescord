@@ -1181,6 +1181,13 @@ install_release() {
   fi
   prune_releases
 
+  # ADR 0055: the media players the apps download (mpv, ffmpeg) come from
+  # this server; a file that cannot be had now is fetched by the next update,
+  # and the apps go to its publisher meanwhile
+  step "Fetching the players the apps download from this server"
+  "$ctl" tools --release "$dest" >/dev/null ||
+    warn "not every player could be fetched (the reason is above); the apps download it from its publisher until the next update"
+
   # ADR 0039: the look for newer releases, and the owners' requests.  The
   # first look is now, so that the panel has something to say at once.
   systemctl enable --quiet --now dudescord-update-check.timer dudescord-update.path

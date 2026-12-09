@@ -55,7 +55,8 @@ Let's Encrypt can prove an address only there, for a few seconds every few days.
 ## What you need from the person
 
 - The machine: a VPS with Linux and systemd (Ubuntu, Debian and the like), x86-64 or arm64,
-  a public IPv4 address, 1 core and 512 MB are enough — and root access to it.
+  a public IPv4 address, 1 core and 512 MB are enough, about 1 GB of free disk — and root
+  access to it.
 - Optional: a domain name that already points to the machine (an `A` record). Without one the
   address is the IP itself.
 - The name they want in the room, to make them the owner (step 5).
@@ -329,6 +330,7 @@ ln -sfn /opt/dudescord/releases/<previous> /opt/dudescord/current && systemctl r
 | `/opt/dudescord/data/` | the certificate, invites, the server's config, what the look for updates found (`update/`) | no |
 | `/opt/dudescord/server.json` | the admin password | no; never print it |
 | `/opt/dudescord/releases/`, `current` | the installed releases | no |
+| `/opt/dudescord/tools/` | the media players the desktop app downloads from this server (mpv, ffmpeg, about 300 MB), fetched by the installer | no — every install and update keeps it to the release's list |
 | `dudescord.service`, `dudescord-cert.service`, `dudescord-cert.timer`, `dudescord-update-check.service`, `dudescord-update-check.timer`, `dudescord-update.path`, `dudescord-update.service` | the units | no — rewritten by every install, update and apply |
 
 A backup is `server.json`, `dudescord.conf`, `data/` and `groups/`. To move to another
